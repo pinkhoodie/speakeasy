@@ -1431,8 +1431,9 @@ class HomeChat:
             self._if_settled(run_id, since=float(row[0]) - 1 if row else None)
 
     def _cleared(self) -> float:
+        """Chat before this is off Home: the last Clear, or the message that asked for it."""
         try:
-            return float(self.store.get_meta("now_cleared_at") or 0)
+            return float(self.store.get_meta("now_chat_cleared_at") or self.store.get_meta("now_cleared_at") or 0)
         except ValueError:
             return 0.0
 

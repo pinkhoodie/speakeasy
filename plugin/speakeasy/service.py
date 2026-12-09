@@ -4322,25 +4322,39 @@ class VoiceService(SecureInputMixin):
         self._now_changed()
         return {"ok": True, "id": item_id, "later": {"until": until, "on_change": on_change}}
 
+    def _cleared_stack(self) -> list[str]:
+        """The stack cards the Clears since the last Undo took off Home. A bad value is no cards."""
+        try:
+            got = json.loads(self.store.get_meta("now_cleared_stack") or "[]")
+        except ValueError:
+            return []
+        return [i for i in got if isinstance(i, str)] if isinstance(got, list) else []
+
     def now_clear_seen(self, body: dict[str, Any], undo: bool = False, since: float | None = None) -> dict[str, Any]:
         """``POST /voice/now/clear-seen``: every finished answer, seen or not, moves to Earlier now
         (Home's Clear), and every result card leaves Home's stack for Work. ``DELETE`` undoes the
-        last Clear. Shared by every device. *since*: the Clear counts from then, so a message that
-        asked for it stays on Home with its reply (Home's coordinator)."""
+        last Clear. Shared by every device. *since*: the chat is cleared up to then, so a message
+        that asked for the Clear stays on Home with its reply (Home's coordinator)."""
         if body:
             raise ServiceError(400, "body must be empty")
         if undo:
             prev = self.store.get_meta("now_cleared_prev")
             if prev is not None:
+                cards = self._cleared_stack()
                 self.store.set_meta("now_cleared_at", prev)
-                self.home_state.restore_results(json.loads(self.store.get_meta("now_cleared_stack") or "[]"))
+                self.store.set_meta("now_chat_cleared_at", "")
+                self.home_state.restore_results(cards)
                 self.store.set_meta("now_cleared_stack", "[]")
             self._now_changed()
             return {"ok": True, "undone": prev is not None}
         before = self.now_model.build(peek=True)
+        # A second Clear before an Undo keeps the first one's cards in the list: nothing else can
+        # bring a card back from Work.
+        cards = self._cleared_stack()
         self.store.set_meta("now_cleared_prev", self.store.get_meta("now_cleared_at") or "0")
-        self.store.set_meta("now_cleared_at", repr(time.time() if since is None else since))
-        self.store.set_meta("now_cleared_stack", json.dumps(self.home_state.clear_results()))
+        self.store.set_meta("now_cleared_at", repr(time.time()))
+        self.store.set_meta("now_chat_cleared_at", "" if since is None else repr(since))
+        self.store.set_meta("now_cleared_stack", json.dumps(cards + self.home_state.clear_results()))
         moved = sum(1 + int(i.get("folded") or 0) for i in before["items"] if i["kind"] in {"seen_answer", "new_answer"})
         moved += int(((before.get("earlier") or {}).get("today") or {}).get("count") or 0)
         self._now_changed()

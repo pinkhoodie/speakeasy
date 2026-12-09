@@ -602,8 +602,11 @@ class HomeState:
             self.invalidate()
 
     def results_on_home(self) -> list[str]:
-        """The finished results Home's stack shows. Never a card that needs the user."""
-        return [r["id"] for r in self._rows("WHERE state='open' AND kind=? AND home_dismissed_at IS NULL", (RESULT,))]
+        """The finished results Home's Clear takes off the stack. Never a card that needs the user,
+        nor a result whose email draft still waits to be sent."""
+        waiting = {d["run_id"] for d in waiting_drafts(self.store, self.clock(), needs_you=True)}
+        return [r["id"] for r in self._rows("WHERE state='open' AND kind=? AND home_dismissed_at IS NULL", (RESULT,))
+                if r["run_id"] not in waiting]
 
     def clear_results(self) -> list[str]:
         """Home's Clear: every result leaves the stack and stays on Work, as a swipe on each would.

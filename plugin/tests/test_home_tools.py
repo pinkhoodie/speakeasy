@@ -215,6 +215,38 @@ def test_clear_takes_result_cards_off_home_keeps_its_own_exchange_and_undo_puts_
     assert sorted(i["id"] for i in back["items"]) == ["w:r:run_patio", "w:s:run_broke"] and back["on_work"] == []
 
 
+def test_a_job_that_finished_after_the_ask_is_cleared_too_and_a_second_clear_keeps_the_first_ones_cards(server, service):
+    now = time.time()
+    task(service.store, "patio", "completed", session="s_patio", request="Quote the patio",
+         result={"headline": "Quote is $4,200"}, settled=now - 2, created=now - 400)
+    assert [i["id"] for i in home(server)["stack"]["items"]] == ["w:r:run_patio"]
+    service.now_clear_seen({}, since=now - 5)   # asked five seconds ago; the job finished three seconds later
+    got = home(server)
+    assert got["stack"]["items"] == [] and [i.get("run_id") for i in got["items"]] == []
+    task(service.store, "fence", "completed", session="s_fence", request="Quote the fence",
+         result={"headline": "Quote is $900"}, settled=time.time(), created=now - 300)
+    assert [i["id"] for i in home(server)["stack"]["items"]] == ["w:r:run_fence"]
+    service.now_clear_seen({})
+    assert home(server)["stack"]["items"] == []
+    assert service.now_clear_seen({}, undo=True) == {"ok": True, "undone": True}
+    assert sorted(i["id"] for i in home(server)["stack"]["items"]) == ["w:r:run_fence", "w:r:run_patio"]
+
+
+def test_clear_leaves_a_result_whose_email_draft_still_waits(server, service):
+    from speakeasy.emails import normalize_draft
+    now = time.time()
+    task(service.store, "mail", "completed", session="s_mail", request="Draft a note to Pat",
+         result={"headline": "Drafted the note to Pat, not sent"}, settled=now - 120, created=now - 900)
+    service.store.add_draft("mail", "s_mail", normalize_draft(
+        {"from": "me@example.com", "to": ["Pat Doe <pat@example.org>"], "cc": [], "bcc": [],
+         "subject": "Friday", "body": "Hi Pat,\n\nStill on for Friday?"}))
+    task(service.store, "patio", "completed", session="s_patio", request="Quote the patio",
+         result={"headline": "Quote is $4,200"}, settled=now - 60, created=now - 400)
+    assert sorted(i["id"] for i in home(server)["stack"]["items"]) == ["w:r:run_mail", "w:r:run_patio"]
+    service.now_clear_seen({})
+    assert [i["id"] for i in home(server)["stack"]["items"]] == ["w:r:run_mail"]
+
+
 def test_clear_home_with_nothing_finished_says_so_and_clears_nothing(server, service, hermes):
     coordinator(service, "Hey.")
     post(server, {"text": "hi", "client_id": "c_hi"})
