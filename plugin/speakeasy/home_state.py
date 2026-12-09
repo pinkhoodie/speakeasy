@@ -601,6 +601,32 @@ class HomeState:
         if ids:
             self.invalidate()
 
+    def results_on_home(self) -> list[str]:
+        """The finished results Home's stack shows. Never a card that needs the user."""
+        return [r["id"] for r in self._rows("WHERE state='open' AND kind=? AND home_dismissed_at IS NULL", (RESULT,))]
+
+    def clear_results(self) -> list[str]:
+        """Home's Clear: every result leaves the stack and stays on Work, as a swipe on each would.
+        Returns the ids it moved, so Undo puts back those and no others."""
+        with self._lock:
+            ids = self.results_on_home()
+            for sid in ids:
+                self._set(sid, home_dismissed_at=self.clock())
+        if ids:
+            self.invalidate()
+        return ids
+
+    def restore_results(self, ids: list[str]) -> None:
+        """Undo of Home's Clear: those results are on Home again, unless Work removed one since."""
+        wanted = set(ids)
+        with self._lock:
+            back = [r["id"] for r in self._rows("WHERE state='open' AND home_dismissed_at IS NOT NULL")
+                    if r["id"] in wanted]
+            for sid in back:
+                self._set(sid, home_dismissed_at=None)
+        if back:
+            self.invalidate()
+
     def dealt_with(self, run_id: str | None = None, item_id: str | None = None, sid: str | None = None,
                    started_run: str | None = None) -> list[str]:
         """The user answered or replied to an item: it leaves the stack (and Work's list) because

@@ -1969,14 +1969,16 @@ class HomeChat:
         return {**decided, "what": job.get("title") or "",
                 "reply": decided["reply"] or STATE_LINE[action].format(name=name)}
 
-    def _tidy(self, decided: dict[str, Any]) -> dict[str, Any]:
-        """Home's Clear, or its Undo (the app's own buttons: ``now_clear_seen``), done before the reply
-        is posted: a Clear hides the chat before it, so the line that says it happened comes after."""
+    def _tidy(self, decided: dict[str, Any], user_id: str) -> dict[str, Any]:
+        """Home's Clear, or its Undo (``now_clear_seen``), done before the reply is posted. The Clear
+        counts from the message that asked for it: Home draws a reply only under its own message, so
+        the chat before it goes and that exchange stays."""
         try:
             if decided["action"] == "clear":
-                if not self._finished:
+                if not self._finished and not self.svc.home_state.results_on_home():
                     return _plain("There's nothing finished on Home to clear.")
-                self.svc.now_clear_seen({})
+                asked = self._rows("WHERE id=?", (user_id.removeprefix("m:"),), limit=1)
+                self.svc.now_clear_seen({}, since=float(asked[0]["at"]) if asked else None)
                 return {**decided, "reply": decided["reply"] or "Cleared. Say undo if you want it back."}
             if not self.svc.now_clear_seen({}, undo=True)["undone"]:
                 return _plain("There's no clear to undo.")
@@ -2075,7 +2077,7 @@ class HomeChat:
                     decided = {**decided, "reply": deferred}
         decided = self._checked(decided)
         if decided["action"] in {"clear", "restore"}:
-            decided = self._tidy(decided)
+            decided = self._tidy(decided, user_id)
         answering = None   # the idem key of the question this message answers
         if decided["action"] == "follow_up":
             answering = self._asking(decided["run_id"])

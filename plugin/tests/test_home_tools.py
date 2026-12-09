@@ -5,11 +5,14 @@ Each goes through the path the app's own button uses (the job's message route, `
 argument gets a plain reply and nothing is done. Invented data only; the coordinator and Hermes are faked."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from fakes import http, wait_for
 from speakeasy import home_chat as HC
 from test_home_chat import coordinator, post, stream
+from test_now import task
 from test_home_chat_says_when_done import finish, start_held
 from test_home_held_jobs import items, quick, repo, two  # noqa: F401  (quick and repo are fixtures)
 from test_staged_attachments import jpeg, reads_images, stage  # noqa: F401  (reads_images is a fixture)
@@ -184,6 +187,34 @@ def test_clear_home_moves_finished_jobs_to_earlier_and_undo_brings_them_back(ser
     assert said(server)[-2:] == ["Cleared. Say undo if you want it back.", "It's all back."]
 
 
+def home(server):
+    return http(server.base_url, "GET", "/voice/now?tz=America/New_York", None, server.token)[1]
+
+
+def test_clear_takes_result_cards_off_home_keeps_its_own_exchange_and_undo_puts_them_back(server, service, hermes):
+    now = time.time()
+    task(service.store, "patio", "completed", session="s_patio", request="Quote the patio",
+         result={"headline": "Quote is $4,200"}, settled=now - 60, created=now - 400)
+    task(service.store, "broke", "failed", session="s_broke", request="Book the plumber", settled=now - 200,
+         created=now - 500)
+    assert sorted(i["id"] for i in home(server)["stack"]["items"]) == ["w:r:run_patio", "w:s:run_broke"]
+    coordinator(service, tool("clear_home", undo=False, reply="Cleared. Say undo if you want it back."))
+    body = post(server, {"text": "clear my home screen", "client_id": "c_clear"})[1]
+    assert body["action"] == "clear"
+    got = home(server)
+    assert [i["id"] for i in got["stack"]["items"]] == ["w:s:run_broke"]   # a card that needs you stays
+    assert [i["id"] for i in got["stack"]["on_work"]] == ["w:r:run_patio"]
+    current = got["stream"]["current"]
+    assert current["message_id"] == body["message"]["id"]
+    assert current["reply_ids"] == [body["reply"]["id"]]
+    assert [e["text"] for e in got["stream"]["entries"] if e["kind"] == "message"] == [
+        "clear my home screen", "Cleared. Say undo if you want it back."]
+    coordinator(service, tool("clear_home", undo=True, reply="It's all back."))
+    assert post(server, {"text": "undo that", "client_id": "c_undo"})[1]["action"] == "restore"
+    back = home(server)["stack"]
+    assert sorted(i["id"] for i in back["items"]) == ["w:r:run_patio", "w:s:run_broke"] and back["on_work"] == []
+
+
 def test_clear_home_with_nothing_finished_says_so_and_clears_nothing(server, service, hermes):
     coordinator(service, "Hey.")
     post(server, {"text": "hi", "client_id": "c_hi"})
@@ -206,7 +237,7 @@ def test_a_clear_that_fails_says_so_and_the_turn_still_answers(server, service, 
     finish(service, hermes, run_id)
     wait_for(lambda: kind_of(server, run_id) in {"new_answer", "seen_answer"})
 
-    def broken(body, undo=False):
+    def broken(body, undo=False, since=None):
         raise RuntimeError("store is busy")
     monkeypatch.setattr(service, "now_clear_seen", broken)
     coordinator(service, tool("clear_home", undo=False, reply="Cleared."))
